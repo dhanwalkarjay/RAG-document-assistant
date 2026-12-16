@@ -36,20 +36,3 @@ Non-2xx responses: 0 (161 HTTP 200 responses)
 
 * Autocannon does not report p95. This estimate linearly interpolates between p90=2,819 ms and p97.5=3,241 ms; it is not an exact p95 measurement.
 
-## Upstash warm-cache
-
-Run time: 2026-12-16 10:33 UTC
-Target: POST http://localhost:3000/api/query (Vite development server; Upstash cache hit)
-Load: 20 concurrent connections for 15 seconds
-Cache: primed before the run; an identical request returned cached=true
-Command: npx --yes autocannon -c 20 -d 15 -m POST -H "Content-Type: application/json" -i .\load-test-request.json --json http://localhost:3000/api/query
-
-Requests/sec (Avg): 63.8
-Latency Avg: 312 ms
-Latency p95: approximately 403 ms*
-Latency p99: 1,064 ms
-Errors: 0
-Timeouts: 0
-Non-2xx responses: 0 (957 HTTP 200 responses)
-
-* Autocannon does not report p95. This estimate linearly interpolates between p90=382 ms and p97.5=414 ms; it is not an exact p95 measurement.
