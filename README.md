@@ -59,11 +59,13 @@ The database and Edge Function implementation are deployed in Supabase and are n
    Copy-Item .env.example .env
    ```
 
-3. Set the Supabase project URL and publishable key in `.env`:
+3. Set the Supabase project URL and publishable key in `.env`. For the load-test cache, also set the Upstash REST URL and token:
 
    ```dotenv
    VITE_SUPABASE_URL=https://your-project.supabase.co
    VITE_SUPABASE_PUBLISHABLE_KEY=your-supabase-publishable-key
+   UPSTASH_REDIS_REST_URL=https://your-upstash-database.upstash.io
+   UPSTASH_REDIS_REST_TOKEN=your-upstash-rest-token
    ```
 
 4. Start the development server:
@@ -73,6 +75,36 @@ The database and Edge Function implementation are deployed in Supabase and are n
    ```
 
    Open the local URL printed by Vite. Document upload and chat use the Supabase backend configured by the environment variables above.
+
+### Load-test query endpoint
+
+The Vite development server exposes `POST /api/query`. It checks Upstash Redis first using a SHA-256 key derived from the `all` document scope and normalized question. Cache hits bypass both Supabase and the 800 ms simulated generation delay; misses perform the real Supabase vector search, simulate generation, and cache the result for 24 hours. It does not call Gemini during load testing. The endpoint returns `cached: true` or `cached: false`; Upstash variables are server-only and must not use a `VITE_` prefix.
+
+#### Load-test results
+
+| Metric (20 concurrent users, 15s) | Uncached (pgvector + simulated LLM) | Cached (Upstash Redis) | Improvement |
+| --- | ---: | ---: | ---: |
+| **Throughput (Avg)** | 10.74 RPS | **63.80 RPS** | **+494% (5.9x)** |
+| **Average Latency** | 1,788 ms | **312 ms** | **-82.5%** |
+| **p95 Latency (est.)** | ~3,100 ms | **~403 ms** | **-87.0%** |
+| **Error Rate** | 0% (161/161 OK) | **0% (957/957 OK)** | Reliable |
+
+These are local Vite development-server results, not production API measurements. The p95 values are estimates interpolated from autocannon's p90 and p97.5 percentiles. See [baseline-load-test.txt](./baseline-load-test.txt) and [warm-cache-load-test.txt](./warm-cache-load-test.txt) for run details.
+
+Set `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` in `.env`, then start Vite on port 3000:
+
+```powershell
+.\node_modules\.bin\vite.cmd --host 127.0.0.1 --port 3000 --strictPort
+```
+
+Prime the cache with one request before measuring warm-cache performance, then run the load test from another terminal:
+
+```powershell
+Invoke-RestMethod -Method Post -Uri http://localhost:3000/api/query -ContentType 'application/json' -InFile .\load-test-request.json
+npx --yes autocannon -c 20 -d 15 -m POST -H 'Content-Type: application/json' -i .\load-test-request.json http://localhost:3000/api/query
+```
+
+The request body file avoids PowerShell's native-command quoting issues. This endpoint exists only in the Vite development server; the app's chat continues to use the configured Supabase `chat` function.
 
 ## Supabase integration
 
@@ -85,7 +117,7 @@ The frontend in `src/api.ts` connects to the deployed Supabase project and expec
 
 Each source is expected to include a `title`, `content`, and `similarity`. The chat UI uses numbered markers such as `[1]` in the answer to link to the corresponding source.
 
-The Edge Function and database implementations are managed in Supabase and are not part of this repository. Keep the Gemini API key and other server-side secrets in Supabase Edge Function secrets; the frontend environment file should contain only the Supabase URL and publishable key.
+The Edge Function and database implementations are managed in Supabase and are not part of this repository. Keep the Gemini API key and other server-side secrets in Supabase Edge Function secrets. Upstash credentials are used only by the local Vite development server and must never be exposed to browser code.
 
 ## Available scripts
 

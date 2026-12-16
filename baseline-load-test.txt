@@ -1,0 +1,37 @@
+Load-test baselines
+
+## Local mock only
+
+Run time: 2026-12-16 09:38 UTC
+Target: POST http://localhost:3000/api/query (Vite development server; fixed mock response)
+Load: 50 concurrent connections for 15 seconds
+Command: npx --yes autocannon -c 50 -d 15 -m POST -H "Content-Type: application/json" -b "{\"question\":\"What are the key findings in the Q3 report?\"}" --json http://localhost:3000/api/query
+
+Requests/sec (Avg): 21,326.4
+Latency p95: 3 ms*
+Latency p99: 4 ms
+Errors: 0
+Timeouts: 0
+Non-2xx responses: 0 (319,883 HTTP 200 responses)
+
+* This autocannon version reports p90 and p97.5, but not p95. Both reported values were 3 ms, so p95 is 3 ms at the reported 1 ms resolution.
+This measures only the local mock endpoint, not Supabase, Gemini, or the production API.
+
+## Supabase vector-search + simulated generation
+
+Run time: 2026-12-16 10:10 UTC
+Target: POST http://localhost:3000/api/query (Vite development server plus real Supabase RPC)
+Load: 20 concurrent connections for 15 seconds
+Query: match_chunks RPC, followed by an 800 ms simulated generation delay; no Gemini calls during the test
+Vector: reused the first stored document-chunk embedding because no exact query embedding was saved in demo_queries
+Command: npx --yes autocannon -c 20 -d 15 -m POST -H "Content-Type: application/json" -i .\load-test-request.json --json http://localhost:3000/api/query
+
+Requests/sec (Avg): 10.74
+Latency Avg: 1,788 ms
+Latency p95: approximately 3,100 ms*
+Latency p99: 3,244 ms
+Errors: 0
+Timeouts: 0
+Non-2xx responses: 0 (161 HTTP 200 responses)
+
+* Autocannon does not report p95. This estimate linearly interpolates between p90=2,819 ms and p97.5=3,241 ms; it is not an exact p95 measurement.
