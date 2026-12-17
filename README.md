@@ -2,9 +2,29 @@
 
 An end-to-end retrieval-augmented generation (RAG) application for asking questions about uploaded documents. Users upload knowledge-base files, receive answers grounded in semantically retrieved passages, and inspect numbered citations in the chat interface. The React frontend connects to Supabase Edge Functions; the deployed backend uses Gemini Embedding 2 to create embeddings and Gemini to generate answers.
 
-<<<<<<< HEAD
+## System Architecture & Production Hardening
+
+```text
+Client (React 19 / TypeScript)
+       │
+       ▼
+API Gateway / Query Handler
+  ├── 1. Sliding-Window Rate Limiter (@upstash/ratelimit: 10 req/min/IP) ──► 429 Too Many Requests
+  ├── 2. Exact-Match Query Cache (Upstash Redis SHA-256, 24h TTL) ─────────► 200 OK (~312 ms avg)
+  └── 3. Cache Miss Pipeline:
+           ├── Gemini Embedding 2 (Query Vectorization)
+           ├── Supabase PostgreSQL + pgvector (HNSW Index Cosine Search)
+           └── Gemini LLM (Grounded Answer + Source Citations)
+```
+
+### Rate Limiting & Vector Indexing
+- **Burst Protection (`@upstash/ratelimit`):** Enforces a sliding window of 10 requests per 60 seconds per client IP before touching Redis cache or PostgreSQL, returning standard `X-RateLimit-*` headers and `retryAfter` metadata. In a 10-second burst test (`10` concurrent connections), **10 requests succeeded (`200 OK`)** and **1,045 burst requests were rejected (`429`)** with a 37 ms median response time. See [rate-limit-test.txt](./rate-limit-test.txt).
+- **Vector Indexing (`pgvector` HNSW):** Added an HNSW index on `document_chunks.embedding` (`vector_cosine_ops`, `m = 16`, `ef_construction = 64`) to keep approximate nearest-neighbor retrieval fast as corpus size scales, while returning only metadata and similarity scores (excluding raw vector arrays) to minimize network payload.
+- **Geographic RTT Note:** Load tests were executed from India against a remote Upstash Redis region over HTTPS, meaning ~250 ms of the 312 ms warm-cache average is cross-region TLS network round-trip; co-locating compute and Redis in the same cloud region reduces cache-hit latency to <15 ms.
+
+
 > **Deployment note:** The frontend and the `chat` Edge Function source are in this repository. The Supabase database and `ingest` function are managed separately. Configure `.env` with the URL and publishable key for your Supabase project to use the complete application; keep backend secrets in Supabase, not in `.env`.
-=======
+
 ## System Architecture & Production Hardening
 
 ```text
