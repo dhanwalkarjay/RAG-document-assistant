@@ -22,8 +22,7 @@ API Gateway / Query Handler
 - **Vector Indexing (`pgvector` HNSW):** Added an HNSW index on `document_chunks.embedding` (`vector_cosine_ops`, `m = 16`, `ef_construction = 64`) to keep approximate nearest-neighbor retrieval fast as corpus size scales, while returning only metadata and similarity scores (excluding raw vector arrays) to minimize network payload.
 - **Geographic RTT Note:** Load tests were executed from India against a remote Upstash Redis region over HTTPS, meaning ~250 ms of the 312 ms warm-cache average is cross-region TLS network round-trip; co-locating compute and Redis in the same cloud region reduces cache-hit latency to <15 ms.
 
-
-> **Deployment note:** The frontend and the `chat` Edge Function source are in this repository. The Supabase database and `ingest` function are managed separately. Configure `.env` with the URL and publishable key for your Supabase project to use the complete application; keep backend secrets in Supabase, not in `.env`.
+**Deployment note:** The frontend and the `chat` Edge Function source are in this repository. The Supabase database and `ingest` function are managed separately. Configure `.env` with the URL and publishable key for your Supabase project to use the complete application; keep backend secrets in Supabase, not in `.env`.
 
 ## System Architecture & Production Hardening
 
@@ -46,8 +45,7 @@ API Gateway / Query Handler
 - **Geographic RTT Note:** Load tests were executed from India against a remote Upstash Redis region over HTTPS, meaning ~250 ms of the 312 ms warm-cache average is cross-region TLS network round-trip; co-locating compute and Redis in the same cloud region reduces cache-hit latency to <15 ms.
 
 
-> **Deployment note:** The frontend and Supabase client are in this repository. The Supabase database and Edge Function implementation are deployed separately, so backend source and credentials are not included here. Configure `.env` with the URL and publishable key for the Supabase project running the `ingest` and `chat` functions to use the complete application.
->>>>>>> 48572a43c9f8fe4aea091d07423718ae73506725
+**Deployment note:** The frontend and Supabase client are in this repository. The Supabase database and Edge Function implementation are deployed separately, so backend source and credentials are not included here. Configure `.env` with the URL and publishable key for the Supabase project running the `ingest` and `chat` functions to use the complete application.
 
 **Live Demo:** [https://rag-pipeline-pi.vercel.app/]
 
