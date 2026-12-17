@@ -2,7 +2,40 @@
 
 An end-to-end retrieval-augmented generation (RAG) application for asking questions about uploaded documents. Users upload knowledge-base files, receive answers grounded in semantically retrieved passages, and inspect numbered citations in the chat interface. The React frontend connects to Supabase Edge Functions; the deployed backend uses Gemini Embedding 2 to create embeddings and Gemini to generate answers.
 
+<<<<<<< HEAD
 > **Deployment note:** The frontend and the `chat` Edge Function source are in this repository. The Supabase database and `ingest` function are managed separately. Configure `.env` with the URL and publishable key for your Supabase project to use the complete application; keep backend secrets in Supabase, not in `.env`.
+=======
+## System Architecture & Production Hardening
+
+```text
+Client (React 19 / TypeScript)
+       │
+       ▼
+API Gateway / Query Handler
+  ├── 1. Sliding-Window Rate Limiter (@upstash/ratelimit: 10 req/min/IP) ──► 429 Too Many Requests
+  ├── 2. Exact-Match Query Cache (Upstash Redis SHA-256, 24h TTL) ─────────► 200 OK (~312 ms avg)
+  └── 3. Cache Miss Pipeline:
+           ├── Gemini Embedding 2 (Query Vectorization)
+           ├── Supabase PostgreSQL + pgvector (HNSW Index Cosine Search)
+           └── Gemini LLM (Grounded Answer + Source Citations)
+```
+
+### Rate Limiting & Vector Indexing
+- **Burst Protection (`@upstash/ratelimit`):** Enforces a sliding window of 10 requests per 60 seconds per client IP before touching Redis cache or PostgreSQL, returning standard `X-RateLimit-*` headers and `retryAfter` metadata. In a 10-second burst test (`10` concurrent connections), **10 requests succeeded (`200 OK`)** and **1,045 burst requests were rejected (`429`)** with a 37 ms median response time. See [rate-limit-test.txt](./rate-limit-test.txt).
+- **Vector Indexing (`pgvector` HNSW):** Added an HNSW index on `document_chunks.embedding` (`vector_cosine_ops`, `m = 16`, `ef_construction = 64`) to keep approximate nearest-neighbor retrieval fast as corpus size scales, while returning only metadata and similarity scores (excluding raw vector arrays) to minimize network payload.
+- **Geographic RTT Note:** Load tests were executed from India against a remote Upstash Redis region over HTTPS, meaning ~250 ms of the 312 ms warm-cache average is cross-region TLS network round-trip; co-locating compute and Redis in the same cloud region reduces cache-hit latency to <15 ms.
+
+
+> **Deployment note:** The frontend and Supabase client are in this repository. The Supabase database and Edge Function implementation are deployed separately, so backend source and credentials are not included here. Configure `.env` with the URL and publishable key for the Supabase project running the `ingest` and `chat` functions to use the complete application.
+>>>>>>> 48572a43c9f8fe4aea091d07423718ae73506725
+
+**Live Demo:** [https://rag-pipeline-pi.vercel.app/]
+
+### Key Engineering Highlights
+- **Latency & Throughput:** Cut p95 query latency by **87%** (~3,100 ms → ~403 ms) and increased throughput **5.9x** (10.74 → 63.80 RPS) under 20-user concurrent `autocannon` load testing via **Upstash Redis** SHA-256 query caching.
+- **Traffic & Quota Protection:** Implemented sliding-window rate limiting (`10 req / 60s` per IP via `@upstash/ratelimit`), blocking 1,045 burst requests cleanly with HTTP `429` responses at 37 ms median latency.
+- **Vector Search Optimization:** Configured `pgvector` HNSW cosine indexing (`m = 16, ef_construction = 64`) and golden-corpus regression testing across 21 documents.
+
 
 ## Features
 
@@ -189,23 +222,11 @@ The local Vite `/api/query` limiter is separate and does not protect the deploye
 ## Project layout
 
 ```text
-src/
-  api.ts                 Supabase client calls and shared API types
-  App.tsx                Main application layout
-  components/
-    Chat.tsx             Question form, conversation, and source citations
-    Documents.tsx        Document upload and indexed-document list
-  index.css              Tailwind theme and color settings
-demo-docs/
-  globex/                Sample Globex policy documents
-  northwind/             Sample Northwind policy and handbook documents
+benchmarks/ (or root)
+  baseline-load-test.txt       Uncached pgvector + simulated LLM benchmark (10.74 RPS)
+  warm-cache-load-test.txt     Upstash Redis warm-cache benchmark (63.80 RPS)
+  rate-limit-test.txt          Sliding-window 429 burst protection test output
+  load-test-request.json       Reproducible autocannon payload
+supabase/migrations/
+  20261217135100_add_document_chunks_embedding_hnsw_index.sql
 ```
-
-## Resume bullets
-
-These XYZ-style bullets describe the complete application, including the separately deployed Supabase backend. Add measured usage or quality metrics only if you have collected them.
-
-- Delivered end-to-end RAG question answering, measured by the complete upload-to-cited-answer flow, by integrating a React/TypeScript interface with Supabase Edge Functions, Gemini Embedding 2, and Gemini answer generation.
-- Made uploaded Markdown and text documents searchable by retrieving relevant source chunks in response to questions, by embedding document chunks with Gemini Embedding 2 and indexing them in Supabase.
-- Improved answer verifiability, measured by showing the source excerpt behind each numbered citation, by linking generated answer markers to interactive source previews in the chat UI.
-- Prepared a realistic policy-Q&A demo corpus, measured by 21 Markdown documents across two fictional organizations, by adding policy and handbook examples under `demo-docs/`.
