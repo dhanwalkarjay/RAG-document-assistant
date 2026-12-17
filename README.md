@@ -2,7 +2,7 @@
 
 An end-to-end retrieval-augmented generation (RAG) application for asking questions about uploaded documents. Users upload knowledge-base files, receive answers grounded in semantically retrieved passages, and inspect numbered citations in the chat interface. The React frontend connects to Supabase Edge Functions; the deployed backend uses Gemini Embedding 2 to create embeddings and Gemini to generate answers.
 
-> **Deployment note:** The frontend and Supabase client are in this repository. The Supabase database and Edge Function implementation are deployed separately, so backend source and credentials are not included here. Configure `.env` with the URL and publishable key for the Supabase project running the `ingest` and `chat` functions to use the complete application.
+> **Deployment note:** The frontend and the `chat` Edge Function source are in this repository. The Supabase database and `ingest` function are managed separately. Configure `.env` with the URL and publishable key for your Supabase project to use the complete application; keep backend secrets in Supabase, not in `.env`.
 
 ## Features
 
@@ -23,7 +23,7 @@ The application grounds answers in content from the user's knowledge base:
 4. **Generate:** The chat function supplies the retrieved context to **Gemini** and returns a grounded answer with source references.
 5. **Inspect sources:** The frontend renders numbered citations as interactive controls that reveal the corresponding passages.
 
-The database and Edge Function implementation are deployed in Supabase and are not checked into this frontend repository.
+The database and `ingest` Edge Function are deployed in Supabase and are managed separately. The `chat` function source is checked into this repository so it can be deployed with the Supabase CLI.
 
 ## Technology
 
@@ -78,7 +78,23 @@ The database and Edge Function implementation are deployed in Supabase and are n
 
 ### Load-test query endpoint
 
-The Vite development server exposes `POST /api/query`. It checks Upstash Redis first using a SHA-256 key derived from the `all` document scope and normalized question. Cache hits bypass both Supabase and the 800 ms simulated generation delay; misses perform the real Supabase vector search, simulate generation, and cache the result for 24 hours. It does not call Gemini during load testing. The endpoint returns `cached: true` or `cached: false`; Upstash variables are server-only and must not use a `VITE_` prefix.
+The Vite development server exposes `POST /api/query`. It allows 10 requests per 60 seconds per client IP using an Upstash sliding-window rate limiter before checking the cache or querying Supabase. Limit responses include `X-RateLimit-Limit`, `X-RateLimit-Remaining`, and a `retryAfter` value in seconds. The endpoint then checks Upstash Redis using a SHA-256 key derived from the `all` document scope and normalized question. Cache hits bypass both Supabase and the 800 ms simulated generation delay; misses perform the real Supabase vector search, simulate generation, and cache the result for 24 hours. It does not call Gemini during load testing. The endpoint returns `cached: true` or `cached: false`; Upstash variables are server-only and must not use a `VITE_` prefix.
+
+#### Rate-limit and vector-index setup
+
+Apply [the HNSW index migration](./supabase/migrations/20261217135100_add_document_chunks_embedding_hnsw_index.sql) to the Supabase database. The deployed `match_chunks` function is managed in Supabase and is not included in this repository. Inspect its definition in the Supabase SQL Editor with:
+
+```sql
+SELECT pg_get_functiondef(p.oid)
+FROM pg_proc AS p
+JOIN pg_namespace AS n ON n.oid = p.pronamespace
+WHERE p.proname = 'match_chunks'
+  AND n.nspname = 'public';
+```
+
+Ensure its result contains only `id`, `content`, `metadata`, and `similarity`, not the `embedding` vector.
+
+Run a short local burst test with `npx --yes autocannon -c 10 -d 10 -m POST -H "Content-Type: application/json" -i .\load-test-request.json http://localhost:3000/api/query`. The test should show successful responses up to the quota and `429 Too Many Requests` once the quota is reached. Upstash's sliding-window algorithm approximates traffic around window boundaries, so exact counts can vary there. Save the output in `rate-limit-test.txt` when recording a run; remember that the test consumes the local server IP's 10-request allowance for 60 seconds.
 
 #### Load-test results
 
@@ -117,7 +133,49 @@ The frontend in `src/api.ts` connects to the deployed Supabase project and expec
 
 Each source is expected to include a `title`, `content`, and `similarity`. The chat UI uses numbered markers such as `[1]` in the answer to link to the corresponding source.
 
-The Edge Function and database implementations are managed in Supabase and are not part of this repository. Keep the Gemini API key and other server-side secrets in Supabase Edge Function secrets. Upstash credentials are used only by the local Vite development server and must never be exposed to browser code.
+The `chat` Edge Function source is in [supabase/functions/chat/index.ts](./supabase/functions/chat/index.ts). It applies a 10-requests-per-60-seconds Upstash sliding-window limit per client IP before embedding or generating an answer. It uses Supabase's `cf-connecting-ip` header, returns `429` with `Retry-After` after the quota is exceeded, and fails closed with `503` if the client IP or Upstash rate-limit service is unavailable. The Upstash Redis credentials and Gemini API key must be configured as Supabase Edge Function secrets; never expose them in browser code.
+
+### Deploy the production chat function
+
+1. Install the [Supabase CLI](https://supabase.com/docs/guides/cli) and authenticate:
+
+   ```powershell
+   supabase login
+   ```
+
+2. Link this checkout to your Supabase project. Get the project reference from the Supabase Dashboard URL (`https://supabase.com/dashboard/project/<project-ref>`):
+
+   ```powershell
+   supabase link --project-ref <project-ref>
+   ```
+
+3. In the Upstash Console, create or select a Redis database and copy its REST URL and token. Create `supabase/functions/.env` locally (this filename is ignored by Git) with the server-side secrets:
+
+   ```powershell
+   UPSTASH_REDIS_REST_URL=https://<database>.upstash.io
+   UPSTASH_REDIS_REST_TOKEN=<token>
+   GEMINI_API_KEY=<your-gemini-api-key>
+   ```
+
+   Do not commit or share this file. Upload the secrets to the linked Supabase project:
+
+   ```powershell
+   supabase secrets set --env-file .\supabase\functions\.env --project-ref <project-ref>
+   ```
+
+   If `GEMINI_API_KEY` is already configured in Supabase, you can omit it from the file. Check secret names (not values) with `supabase secrets list --project-ref <project-ref>`.
+
+4. Deploy the function from the repository root:
+
+   ```powershell
+   supabase functions deploy chat --project-ref <project-ref>
+   ```
+
+   Keep gateway JWT verification enabled; the function is configured with `withSupabase({ auth: 'publishable' })`, and the frontend calls it through `supabase.functions.invoke`.
+
+5. Test from the app or call `https://<project-ref>.supabase.co/functions/v1/chat` with the project's publishable API key and a JSON body such as `{"question":"What does the handbook say about leave?"}`. A successful response includes `X-RateLimit-Limit` and `X-RateLimit-Remaining`; requests exceeding 10 per IP per 60 seconds receive `429` and `Retry-After`. A missing `cf-connecting-ip` or unavailable Upstash service produces `503` instead of allowing an unmetered Gemini request.
+
+The local Vite `/api/query` limiter is separate and does not protect the deployed chat function. Supabase owns the deployed `ingest` function and database; this checkout only contains the deployable `chat` function source and the database migration.
 
 ## Available scripts
 

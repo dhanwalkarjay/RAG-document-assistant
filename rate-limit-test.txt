@@ -1,0 +1,27 @@
+Isolated test client IP: 198.51.100.236
+Command: npx --yes autocannon -c 10 -d 10 -m POST -H "Content-Type: application/json" -H "x-forwarded-for: <isolated-test-ip>" -i .\load-test-request.json http://localhost:3000/api/query
+
+npm notice run rag-pipeline@0.0.0 npx
+npm notice run autocannon -c 10 -d 10 -m POST -H Content-Type: application/json -H x-forwarded-for: 198.51.100.236 -i .\load-test-request.json http://127.0.0.1:3000/api/query
+Running 10s test @ http://127.0.0.1:3000/api/query
+10 connections
+
+
+┌─────────┬──────┬───────┬────────┬────────┬──────────┬───────────┬─────────┐
+│ Stat    │ 2.5% │ 50%   │ 97.5%  │ 99%    │ Avg      │ Stdev     │ Max     │
+├─────────┼──────┼───────┼────────┼────────┼──────────┼───────────┼─────────┤
+│ Latency │ 8 ms │ 37 ms │ 451 ms │ 535 ms │ 89.11 ms │ 206.46 ms │ 2098 ms │
+└─────────┴──────┴───────┴────────┴────────┴──────────┴───────────┴─────────┘
+┌───────────┬─────┬──────┬───────┬─────────┬─────────┬─────────┬─────────┐
+│ Stat      │ 1%  │ 2.5% │ 50%   │ 97.5%   │ Avg     │ Stdev   │ Min     │
+├───────────┼─────┼──────┼───────┼─────────┼─────────┼─────────┼─────────┤
+│ Req/Sec   │ 0   │ 0    │ 110   │ 181     │ 105.5   │ 52.55   │ 39      │
+├───────────┼─────┼──────┼───────┼─────────┼─────────┼─────────┼─────────┤
+│ Bytes/Sec │ 0 B │ 0 B  │ 33 kB │ 54.3 kB │ 32.9 kB │ 16.1 kB │ 15.4 kB │
+└───────────┴─────┴──────┴───────┴─────────┴─────────┴─────────┴─────────┘
+
+Req/Bytes counts sampled once per second.
+# of samples: 10
+
+10 2xx responses, 1045 non 2xx responses
+1k requests in 10.09s, 329 kB read

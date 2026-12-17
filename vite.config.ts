@@ -1,6 +1,7 @@
 import react from '@vitejs/plugin-react'
 import { createHash } from 'node:crypto'
 import { createClient } from '@supabase/supabase-js'
+import { Ratelimit } from '@upstash/ratelimit'
 import { Redis } from '@upstash/redis'
 import tailwindcss from '@tailwindcss/vite'
 import { defineConfig, loadEnv, type Plugin } from 'vite'
@@ -14,13 +15,19 @@ function loadTestQueryEndpoint(
   const supabase =
     supabaseUrl && publishableKey ? createClient(supabaseUrl, publishableKey) : null
   let redis: Redis | null = null
+  let ratelimit: Ratelimit | null = null
   let redisConfigurationError: string | null = null
   if (!redisUrl || !redisToken) {
-    redisConfigurationError = 'Set UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN to enable query caching.'
+    redisConfigurationError = 'Set UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN to enable query caching and rate limiting.'
   } else {
     try {
       if (new URL(redisUrl).protocol !== 'https:') throw new Error()
       redis = new Redis({ url: redisUrl, token: redisToken })
+      ratelimit = new Ratelimit({
+        redis,
+        limiter: Ratelimit.slidingWindow(10, '60 s'),
+        analytics: true,
+      })
     } catch {
       redisConfigurationError = 'UPSTASH_REDIS_REST_URL must be a valid HTTPS REST URL.'
     }
@@ -135,12 +142,33 @@ function loadTestQueryEndpoint(
             return
           }
 
-          if (!redis) {
+          if (!redis || !ratelimit) {
             respond(503, { error: redisConfigurationError ?? 'Redis cache configuration is invalid.' })
             return
           }
 
           try {
+            const forwardedFor = req.headers['x-forwarded-for']
+            const ip =
+              (Array.isArray(forwardedFor) ? forwardedFor[0] : forwardedFor)
+                ?.split(',')[0]
+                ?.trim() || req.socket.remoteAddress || 'anonymous'
+            const {
+              success,
+              limit,
+              remaining,
+              reset,
+            } = await ratelimit.limit(`rag_limit:${ip}`)
+            res.setHeader('X-RateLimit-Limit', limit)
+            res.setHeader('X-RateLimit-Remaining', remaining)
+            if (!success) {
+              respond(429, {
+                error: 'Rate limit exceeded. Try again shortly.',
+                retryAfter: Math.max(0, Math.ceil((reset - Date.now()) / 1000)),
+              })
+              return
+            }
+
             const question = body.question.trim()
             const normalized = `all:${question.toLowerCase()}`
             const cacheKey = `rag:query:${createHash('sha256').update(normalized).digest('hex')}`
@@ -170,8 +198,8 @@ function loadTestQueryEndpoint(
             await redis.set(cacheKey, result, { ex: 86400 })
             respond(200, { ...result, cached: false })
           } catch (error) {
-            console.error('Load-test query or cache failed:', error)
-            respond(502, { error: 'The Supabase-backed load-test query or Redis cache failed.' })
+            console.error('Load-test rate limit, query, or cache failed:', error)
+            respond(502, { error: 'The Supabase-backed load-test rate limit, query, or cache failed.' })
           }
         })().catch((error: unknown) => {
           console.error('Load-test request failed:', error)
